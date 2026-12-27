@@ -18,6 +18,25 @@ $("operations").innerHTML=E.calcNumbers.filter(([k])=>ops.includes(k)).map(numbe
 $("paymentFlags").innerHTML=E.calcFlags.filter(([k])=>flags.includes(k)).map(flagField).join("");
 $("complexity").innerHTML=E.calcFlags.filter(([k])=>Object.hasOwn(E.coefficients,k)).map(flagField).join("");
 $("primaryFlags").innerHTML=E.calcFlags.filter(([k])=>k==="primaryNeed").map(flagField).join("");
+const sectorOptions=E.sectors.map(([key,label])=>'<option value="'+esc(key)+'">'+esc(label)+'</option>').join("");
+$("sector").innerHTML='<option value="">Не выбрано</option>'+sectorOptions;
+$("sectorSecondary").innerHTML='<option value="">Нет</option>'+sectorOptions;
+const autoLabels={complexBusiness:"Стройка / производство / общепит",severalDirections:"Несколько направлений",marketplaces:"Маркетплейсы",agentWork:"Посредническая деятельность"};
+let autoActive={},beforeAuto={};
+function syncSector(){
+ const a=E.sectorFlags(f("sector").value,f("sectorSecondary").value);
+ for(const [key,on] of Object.entries(a)){
+   const box=f(key);if(!box)continue;
+   if(on){if(!autoActive[key])beforeAuto[key]=box.checked;box.checked=true;box.disabled=true;}
+   else if(autoActive[key]){box.checked=!!beforeAuto[key];box.disabled=false;}
+   autoActive[key]=on;
+ }
+ const list=Object.keys(a).filter(k=>a[k]);
+ const apply=f("serviceMode").value==="full"||f("applyComplexity").checked;
+ const words=list.map(k=>autoLabels[k]+" × "+num(E.coefficients[k])).join("; ");
+ const product=list.reduce((v,k)=>v*E.coefficients[k],1);
+ $("sectorHint").textContent=words?(apply?"Автоматически: "+words+". Общий отраслевой коэффициент × "+num(product)+".":"Выбрано: "+words+". В этом режиме коэффициенты не начисляются, пока не включена галочка в разделе «Коэффициенты сложности»."):(f("sector").value?"По выбранной отрасли повышающий коэффициент не установлен. Другие условия можно указать отдельно.":"Выберите отрасль — коэффициенты появятся автоматически.");
+}
 function choices(){
  const before=f("tax").value;
  f("tax").innerHTML='<option value="">Выберите режим</option>'+Object.keys(E.baseHours).filter(k=>k.startsWith(f("business").value+"|")).map(k=>k.split("|")[1]).map(t=>'<option value="'+esc(t)+'">'+esc(taxLabels[t]||t)+'</option>').join("");
@@ -43,8 +62,8 @@ function renderMode(){
  if(currentMode){modeScopes[currentMode]={manual:manualScope,text:f("scope").value};if(currentMode!=="full"){const d={otherLabel:f("otherLabel").value};E.limitedFields[currentMode].forEach(([key])=>d[key]=f(key)?.value||"");modeValues[currentMode]=d;}}
  currentMode=next;
  const full=next==="full";
- ["fullVolume","fullComplexity","fullOperations","hrSelect"].forEach(id=>$(id).classList.toggle("hide",!full));
- $("limitedCard").classList.toggle("hide",full);
+ ["fullVolume","fullOperations","hrSelect"].forEach(id=>$(id).classList.toggle("hide",!full));
+ $("limitedCard").classList.toggle("hide",full);$("limitedComplexityFlag").classList.toggle("hide",full);
  $("otherLabelField").classList.toggle("hide",next!=="review");
  $("modeHint").textContent=modeHints[next];
  $("limitedHours").innerHTML=(E.limitedFields[next]||[]).map(([k,label])=>'<label class="field">'+esc(label)+', ч/мес<input type="number" min="0" max="10000" step="0.25" name="'+esc(k)+'" placeholder="0" value="'+esc(modeValues[next]?.[k]||"")+'"></label>').join("");
@@ -83,9 +102,10 @@ function refreshScope(){if(!manualScope)f("scope").value=scopeDefault(data())}
 function setButtons(on){["download","share","print"].forEach(k=>$(k).disabled=!on)}
 function fail(s){model=null;$("invalid").textContent=s;$("invalid").classList.remove("hide");$("price").textContent="—";$("standard").textContent="Расчёт не сформирован";out.textContent="Уточните параметры.";setButtons(false)}
 function recalc(){
- const serviceMode=f("serviceMode").value;renderMode();const d=data();refreshScope();
+ const serviceMode=f("serviceMode").value;renderMode();syncSector();const d=data();refreshScope();
  const business=f("business").value,tax=f("tax").value,vat=f("vat").value;
  if(!tax)return fail("Выберите систему налогообложения.");
+ if(f("sectorSecondary").value&&!f("sector").value)return fail("Выберите основное направление деятельности.");
  if(!f("consult").validity.valid)return fail("Уточните количество консультационных часов.");
  let r,rows;
  if(serviceMode==="full"){
@@ -104,9 +124,9 @@ function recalc(){
    if(bad)return fail("Уточните нормо-часы: "+bad[1]+". Шаг 0,25 часа.");
    if(Number(ld.reportHours)<=0)return fail("Укажите нормо-часы на формирование и сдачу отчётности.");
    if(Number(ld.otherHours)>0&&!ld.otherLabel.trim())return fail("Укажите название дополнительных работ.");
-   r=E.calcLimited(serviceMode,business,tax,vat,ld);
+   r=E.calcLimited(serviceMode,business,tax,vat,{...ld,...Object.fromEntries(Object.keys(E.coefficients).map(k=>[k,d[k]])),applyComplexity:f("applyComplexity").checked});
    if(!r)return fail("Укажите фактические нормо-часы; стоимость без них не рассчитывается.");
-   rows=r.limitedLines;
+   rows=[...r.limitedLines];if(r.coefficient!==1)rows.push({label:"Сложность: "+r.complexity.map(x=>x.label+" × "+num(x.factor)).join("; "),qty:"× "+num(r.coefficient),cost:r.surcharge});
  }
  const mode=f("discountType").value,val=Number(f("discountValue").value)||0;
  f("discountValue").disabled=mode==="none";
@@ -130,7 +150,7 @@ function getOffer(){
  if(!model)return null;const m=model,scope=f("scope").value.trim().split(/\n+/).map(s=>s.trim()).filter(Boolean),consult=Number(f("consult").value)||0;
  const scopeLines=scope.length?scope:["Перечень услуг уточняется при согласовании предложения."];
  const profile=[["Клиент",f("client").value.trim()||"по согласованию"],["Форма бизнеса",m.r.business],["Режим обслуживания",E.modes[m.serviceMode]],["Налоговый режим",taxLabels[m.r.tax]||m.r.tax],["Категория НДС",f("vat").selectedOptions[0].textContent],["Начало обслуживания",fmtDate(f("start").value)]];
- if(f("directions").value.trim())profile.push(["Вид деятельности",f("directions").value.trim()]);
+ const selectedSectors=[f("sector").value,f("sectorSecondary").value].filter(Boolean).map(k=>E.sectors.find(([id])=>id===k)?.[1]).filter(Boolean);const industry=[...selectedSectors,f("directions").value.trim()].filter(Boolean).join("; ");if(industry)profile.push(["Вид деятельности",industry]);
  if(m.serviceMode==="full")profile.push(["Банковские счета",String(m.d.extraBankAccounts+1)],["ККТ",String(m.d.kktCount)],["Кадровые услуги",f("hr").selectedOptions[0].textContent]);
  return {...m,profile,scopeLines,date:fmtDate(f("date").value),client:f("client").value.trim(),letterhead:f("letterhead").value.trim(),consult,terms:f("terms").value.trim(),detail:f("detail").checked,reason:f("discountReason").value.trim()};
 }
@@ -197,7 +217,7 @@ $("download").onclick=()=>{const o=getOffer();if(o){try{download(o,makePDF(o))}c
 $("share").onclick=async()=>{const o=getOffer();if(!o)return;try{const blob=makePDF(o),file=new File([blob],filename(o),{type:"application/pdf"});if(navigator.canShare&&navigator.canShare({files:[file]}))await navigator.share({files:[file],title:"Коммерческое предложение НВ.БУХ"});else download(o,blob);}catch(e){if(e.name!=="AbortError")alert("Не удалось поделиться. Нажмите «Скачать PDF».")}};
 $("print").onclick=()=>{const o=getOffer();if(o){renderPrint(o);window.print()}};
 $("scopeAuto").onclick=()=>{manualScope=false;refreshScope();recalc()};
-$("reset").onclick=()=>{if(!confirm("Очистить текущий расчёт?"))return;const brand=f("letterhead").value,remember=f("rememberBrand").checked;form.reset();currentMode=null;modeValues={};modeScopes={};f("letterhead").value=brand;f("rememberBrand").checked=remember;f("date").value=today();manualScope=false;choices();recalc();};
+$("reset").onclick=()=>{if(!confirm("Очистить текущий расчёт?"))return;const brand=f("letterhead").value,remember=f("rememberBrand").checked;form.reset();Object.keys(autoActive).forEach(k=>{f(k).disabled=false;f(k).checked=false});autoActive={};beforeAuto={};currentMode=null;modeValues={};modeScopes={};f("letterhead").value=brand;f("rememberBrand").checked=remember;f("date").value=today();manualScope=false;choices();recalc();};
 form.addEventListener("submit",e=>e.preventDefault());
 document.addEventListener("input",e=>{if(e.target.form!==form)return;if(e.target.name==="scope")manualScope=true;recalc()});
 document.addEventListener("change",e=>{if(e.target.form!==form)return;if(e.target.name==="business")choices();if(e.target.name==="scope")manualScope=true;recalc()});
