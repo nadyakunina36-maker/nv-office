@@ -29,15 +29,46 @@ function data(){
  E.calcFlags.forEach(([k])=>d[k]=f(k).checked);
  return d;
 }
+const modeHints={full:"Полный тариф: базовые трудозатраты и объём операций из действующей таблицы NV Office.",review:"Первичную документацию вводит бухгалтер клиента. Мы проверяем, консолидируем данные, закрываем период и формируем отчётность. Оплата — только за наши нормо-часы.",report:"Клиент самостоятельно ведёт и закрывает учёт, передаёт готовые проверенные данные. Мы формируем и сдаём согласованную отчётность."};
+let currentMode=null,modeValues={},modeScopes={};
+function limitedData(){
+ const mode=f("serviceMode").value,d={};
+ (E.limitedFields[mode]||[]).forEach(([key])=>d[key]=f(key)?.value||"");
+ d.otherLabel=f("otherLabel").value||"";
+ return d;
+}
+function renderMode(){
+ const next=f("serviceMode").value;
+ if(next===currentMode)return;
+ if(currentMode){modeScopes[currentMode]={manual:manualScope,text:f("scope").value};if(currentMode!=="full"){const d={otherLabel:f("otherLabel").value};E.limitedFields[currentMode].forEach(([key])=>d[key]=f(key)?.value||"");modeValues[currentMode]=d;}}
+ currentMode=next;
+ const full=next==="full";
+ ["fullVolume","fullComplexity","fullOperations","hrSelect"].forEach(id=>$(id).classList.toggle("hide",!full));
+ $("limitedCard").classList.toggle("hide",full);
+ $("otherLabelField").classList.toggle("hide",next!=="review");
+ $("modeHint").textContent=modeHints[next];
+ $("limitedHours").innerHTML=(E.limitedFields[next]||[]).map(([k,label])=>'<label class="field">'+esc(label)+', ч/мес<input type="number" min="0" max="10000" step="0.25" name="'+esc(k)+'" placeholder="0" value="'+esc(modeValues[next]?.[k]||"")+'"></label>').join("");
+ f("otherLabel").value=modeValues[next]?.otherLabel||"";
+ manualScope=!!modeScopes[next]?.manual;
+ if(manualScope)f("scope").value=modeScopes[next].text;
+ refreshScope();
+}
 function scopeDefault(d){
+ const mode=f("serviceMode").value;
+ if(mode!=="full"){
+   const ld=limitedData(),a=[mode==="review"?"Первичные документы в учётную программу вносит бухгалтер клиента. НВ.БУХ не выполняет повторный ввод.":"Клиент ведёт бухгалтерский и налоговый учёт, самостоятельно закрывает период и предоставляет готовые проверенные данные."];
+   (E.limitedFields[mode]||[]).forEach(([k,label])=>{if(Number(ld[k])>0)a.push((k==="otherHours"&&ld.otherLabel.trim()?ld.otherLabel.trim():label)+".")});
+   if(mode==="report")a.push("Проверка полноты первичных документов, сверки учёта и закрытие периода в стоимость не входят.");
+   return a.join("\n");
+ }
  const label=taxLabels[f("tax").value]||"выбранному налоговому режиму";
- const a=["Бухгалтерское и налоговое сопровождение по режиму: "+label+".","Ведение обязательных налоговых регистров, расчёт налогов и подготовка обязательной отчётности в согласованном объёме.","Контроль сроков сдачи отчётности и информирование о сроках и суммах обязательных платежей.","Обработка банковских выписок: "+(d.extraBankAccounts+1)+" расчётный(х) счёт(а)."];
- if(f("tax").value.includes("ПСН"))a.push("Ведение книг учёта доходов, контроль лимитов и сроков по "+(d.extraPatents+1)+" патенту(ам).");
+ const a=["Бухгалтерское и налоговое сопровождение по режиму: "+label+".","Ведение обязательных налоговых регистров, расчёт налогов и подготовка обязательной отчётности в согласованном объёме.","Контроль сроков сдачи отчётности и информирование о сроках и суммах обязательных платежей.","Обработка банковских выписок (количество расчётных счетов: "+(d.extraBankAccounts+1)+")."];
+ if(f("tax").value.includes("ПСН"))a.push("Ведение книг учёта доходов, контроль лимитов и сроков (количество патентов: "+(d.extraPatents+1)+").");
  if(d.kktCount)a.push("Обработка отчётов ККТ: "+d.kktCount+".");
  if(d.tradeAcquiring||d.internetAcquiring)a.push("Обработка и сверка "+[d.tradeAcquiring?"торгового":null,d.internetAcquiring?"интернет-":null].filter(Boolean).join(" и ")+" эквайринга.");
  if(d.marketplaceCount)a.push("Учёт по договорам с маркетплейсами: "+d.marketplaceCount+".");
  const workers=d.workersRu+d.foreignNoPatent+d.foreignWithPatent+d.highlyQualified;
- if(workers||f("business").value==="ИП с работниками")a.push("Расчёт заработной платы, НДФЛ и страховых взносов, зарплатная отчётность"+(workers?" по "+workers+" сотруднику(ам)":"")+".");
+ if(workers||f("business").value==="ИП с работниками")a.push("Расчёт заработной платы, НДФЛ и страховых взносов, зарплатная отчётность"+(workers?" (численность сотрудников: "+workers+")":"")+".");
  if(d.gphContractors)a.push("Расчёты и отчётность по договорам ГПХ: "+d.gphContractors+".");
  if(d.paymentOrders)a.push("Обработка платёжных поручений: "+d.paymentOrders+" в месяц.");
  if(d.receipts)a.push("Обработка поступлений: "+d.receipts+" в месяц.");
@@ -52,16 +83,31 @@ function refreshScope(){if(!manualScope)f("scope").value=scopeDefault(data())}
 function setButtons(on){["download","share","print"].forEach(k=>$(k).disabled=!on)}
 function fail(s){model=null;$("invalid").textContent=s;$("invalid").classList.remove("hide");$("price").textContent="—";$("standard").textContent="Расчёт не сформирован";out.textContent="Уточните параметры.";setButtons(false)}
 function recalc(){
- const d=data();refreshScope();
+ const serviceMode=f("serviceMode").value;renderMode();const d=data();refreshScope();
  const business=f("business").value,tax=f("tax").value,vat=f("vat").value;
  if(!tax)return fail("Выберите систему налогообложения.");
- const bad=E.calcNumbers.find(([k])=>!f(k).validity.valid||d[k]<0||!Number.isInteger(d[k]));
- if(bad)return fail("Проверьте количество: "+bad[1]+".");
  if(!f("consult").validity.valid)return fail("Уточните количество консультационных часов.");
- if(business==="ИП без работников"&&(d.workersRu+d.foreignNoPatent+d.foreignWithPatent+d.highlyQualified)>0)return fail("Выберите ИП с работниками или исправьте численность.");
- if(d.primaryNeed&&!d.primaryCount)return fail("Укажите количество оформляемых нами первичных документов.");
- const r=E.calc(business,tax,vat,d);
- if(!r)return fail("Данная комбинация формы бизнеса, налогового режима и НДС отсутствует в утверждённой тарифной таблице. Выберите другой вариант; стоимость не придумана.");
+ let r,rows;
+ if(serviceMode==="full"){
+   const bad=E.calcNumbers.find(([k])=>!f(k).validity.valid||d[k]<0||!Number.isInteger(d[k]));
+   if(bad)return fail("Проверьте количество: "+bad[1]+".");
+   if(business==="ИП без работников"&&(d.workersRu+d.foreignNoPatent+d.foreignWithPatent+d.highlyQualified)>0)return fail("Выберите ИП с работниками или исправьте численность.");
+   if(d.primaryNeed&&!d.primaryCount)return fail("Укажите количество оформляемых нами первичных документов.");
+   r=E.calc(business,tax,vat,d);
+   if(!r)return fail("Данная комбинация формы бизнеса, налогового режима и НДС отсутствует в утверждённой тарифной таблице. Выберите другой вариант; стоимость не придумана.");
+   rows=[{label:"Базовое обслуживание — "+(taxLabels[tax]||tax),qty:"1",hours:r.base,cost:r.base*2500},...r.additionalLines,...r.operationLines];
+   if(r.coefficient!==1)rows.push({label:"Сложность: "+r.complexity.map(x=>x.label+" × "+num(x.factor)).join("; "),qty:"× "+num(r.coefficient),cost:r.surcharge});
+   if(r.primary)rows.push({label:"Оформление первичных документов",qty:r.primaryCount,cost:r.primary});
+ }else{
+   const ld=limitedData();
+   const bad=E.limitedFields[serviceMode].find(([k])=>!f(k).validity.valid);
+   if(bad)return fail("Уточните нормо-часы: "+bad[1]+". Шаг 0,25 часа.");
+   if(Number(ld.reportHours)<=0)return fail("Укажите нормо-часы на формирование и сдачу отчётности.");
+   if(Number(ld.otherHours)>0&&!ld.otherLabel.trim())return fail("Укажите название дополнительных работ.");
+   r=E.calcLimited(serviceMode,business,tax,vat,ld);
+   if(!r)return fail("Укажите фактические нормо-часы; стоимость без них не рассчитывается.");
+   rows=r.limitedLines;
+ }
  const mode=f("discountType").value,val=Number(f("discountValue").value)||0;
  f("discountValue").disabled=mode==="none";
  if(mode!=="none"&&(!f("discountValue").validity.valid||val<0||!Number.isFinite(val)))return fail("Проверьте значение скидки.");
@@ -70,29 +116,27 @@ function recalc(){
  if(mode==="price"&&(val<=0||val>r.rounded))return fail("Согласованная цена должна быть больше 0 и не выше стандартного тарифа.");
  const final=Math.round((mode==="percent"?r.rounded*(1-val/100):mode==="fixed"?r.rounded-val:mode==="price"?val:r.rounded)*100)/100;
  if(final<=0)return fail("Итоговая стоимость должна быть положительной.");
- const rows=[{label:"Базовое обслуживание — "+(taxLabels[tax]||tax),qty:"1",hours:r.base,cost:r.base*2500},...r.additionalLines,...r.operationLines];
- if(r.coefficient!==1)rows.push({label:"Сложность: "+r.complexity.map(x=>x.label+" × "+num(x.factor)).join("; "),qty:"× "+num(r.coefficient),cost:r.surcharge});
- if(r.primary)rows.push({label:"Оформление первичных документов",qty:r.primaryCount,cost:r.primary});
+
  const sum=rows.reduce((s,x)=>s+x.cost,0),round=Math.round((r.rounded-sum)*100)/100;
  if(Math.abs(round)>.0001)rows.push({label:"Округление тарифа",qty:"",cost:round});
  const disc=Math.round((r.rounded-final)*100)/100;
- model={r,d,rows,final,disc};
+ model={r,d,rows,final,disc,serviceMode};
  $("invalid").classList.add("hide");$("price").textContent=money(final);
- $("standard").textContent="Стандартный тариф: "+money(r.rounded)+(disc?" · скидка "+money(disc):"");
- out.innerHTML='<table><thead><tr><th>Услуга</th><th class="num">Объём</th><th class="num">Часы</th><th class="num">Сумма</th></tr></thead><tbody>'+rows.map(v=>'<tr><td>'+esc(v.label)+'</td><td class="num">'+esc(v.qty)+'</td><td class="num">'+(v.hours==null?"—":num(v.hours))+'</td><td class="num">'+money(v.cost)+'</td></tr>').join("")+'<tr class="total"><td colspan="3">Стандартный тариф</td><td class="num">'+money(r.rounded)+'</td></tr>'+(disc?'<tr><td colspan="3">Скидка</td><td class="num">−'+money(disc)+'</td></tr>':"")+'<tr class="total"><td colspan="3">Ежемесячно</td><td class="num">'+money(final)+'</td></tr></tbody></table>';
+ $("standard").textContent=(serviceMode==="full"?"Стандартный тариф: ":"Расчётный тариф по часам: ")+money(r.rounded)+(disc?" · скидка "+money(disc):"");
+ out.innerHTML='<table><thead><tr><th>Услуга</th><th class="num">Объём</th><th class="num">Часы</th><th class="num">Сумма</th></tr></thead><tbody>'+rows.map(v=>'<tr><td>'+esc(v.label)+'</td><td class="num">'+esc(v.qty)+'</td><td class="num">'+(v.hours==null?"—":num(v.hours))+'</td><td class="num">'+money(v.cost)+'</td></tr>').join("")+'<tr class="total"><td colspan="3">Тариф до скидки</td><td class="num">'+money(r.rounded)+'</td></tr>'+(disc?'<tr><td colspan="3">Скидка</td><td class="num">−'+money(disc)+'</td></tr>':"")+'<tr class="total"><td colspan="3">Ежемесячно</td><td class="num">'+money(final)+'</td></tr></tbody></table>';
  setButtons(true);
 }
 function getOffer(){
  if(!model)return null;const m=model,scope=f("scope").value.trim().split(/\n+/).map(s=>s.trim()).filter(Boolean),consult=Number(f("consult").value)||0;
  const scopeLines=scope.length?scope:["Перечень услуг уточняется при согласовании предложения."];
- const profile=[["Клиент",f("client").value.trim()||"по согласованию"],["Форма бизнеса",m.r.business],["Налоговый режим",taxLabels[m.r.tax]||m.r.tax],["Категория НДС",f("vat").selectedOptions[0].textContent],["Начало обслуживания",fmtDate(f("start").value)]];
+ const profile=[["Клиент",f("client").value.trim()||"по согласованию"],["Форма бизнеса",m.r.business],["Режим обслуживания",E.modes[m.serviceMode]],["Налоговый режим",taxLabels[m.r.tax]||m.r.tax],["Категория НДС",f("vat").selectedOptions[0].textContent],["Начало обслуживания",fmtDate(f("start").value)]];
  if(f("directions").value.trim())profile.push(["Вид деятельности",f("directions").value.trim()]);
- profile.push(["Банковские счета",String(m.d.extraBankAccounts+1)],["ККТ",String(m.d.kktCount)],["Кадровые услуги",f("hr").selectedOptions[0].textContent]);
+ if(m.serviceMode==="full")profile.push(["Банковские счета",String(m.d.extraBankAccounts+1)],["ККТ",String(m.d.kktCount)],["Кадровые услуги",f("hr").selectedOptions[0].textContent]);
  return {...m,profile,scopeLines,date:fmtDate(f("date").value),client:f("client").value.trim(),letterhead:f("letterhead").value.trim(),consult,terms:f("terms").value.trim(),detail:f("detail").checked,reason:f("discountReason").value.trim()};
 }
 function renderPrint(o){
  const detail=o.detail?'<h2>Расшифровка стоимости</h2><table><thead><tr><th>Услуга</th><th>Объём</th><th class="num">Стоимость</th></tr></thead><tbody>'+o.rows.map(v=>'<tr><td>'+esc(v.label)+'</td><td>'+esc(v.qty)+'</td><td class="num">'+money(v.cost)+'</td></tr>').join("")+'</tbody></table>':"";
- $("printable").innerHTML='<div class="brandprint">НВ.БУХ <small style="font:12pt Arial">Бухгалтерский аутсорсинг</small></div>'+(o.letterhead?'<p>'+esc(o.letterhead)+'</p>':"")+'<p>Дата: '+esc(o.date)+'</p><h1>Коммерческое предложение</h1><p>Предварительный расчёт стоимости бухгалтерского обслуживания</p><table>'+o.profile.map(x=>'<tr><td><b>'+esc(x[0])+'</b></td><td>'+esc(x[1])+'</td></tr>').join("")+'</table><div class="printprice">Ежемесячная стоимость: '+money(o.final)+'</div><p>Стандартный тариф: '+money(o.r.rounded)+(o.disc?' · Индивидуальная скидка: '+money(o.disc):"")+(o.disc&&o.reason?'\nОснование: '+esc(o.reason):"")+'</p><h2>Включённые услуги</h2><ul>'+o.scopeLines.map(s=>'<li>'+esc(s)+'</li>').join("")+'</ul>'+detail+'<h2>Консультации</h2><p>Включено консультационных часов: <b>'+o.consult+'</b> в месяц. Сверх этого объёма консультации оплачиваются отдельно по предварительному согласованию. Рабочие уточнения для оказания согласованных услуг не являются платными консультациями.</p><h2>Условия обслуживания</h2><p>'+esc(o.terms)+'</p><p>Предложение предварительное, не является договором. Окончательный объём и условия согласовываются сторонами.</p>';
+ $("printable").innerHTML='<div class="brandprint">НВ.БУХ <small style="font:12pt Arial">Бухгалтерский аутсорсинг</small></div>'+(o.letterhead?'<p>'+esc(o.letterhead)+'</p>':"")+'<p>Дата: '+esc(o.date)+'</p><h1>Коммерческое предложение</h1><p>Предварительный расчёт стоимости бухгалтерского обслуживания</p><table>'+o.profile.map(x=>'<tr><td><b>'+esc(x[0])+'</b></td><td>'+esc(x[1])+'</td></tr>').join("")+'</table><div class="printprice">Ежемесячная стоимость: '+money(o.final)+'</div><p>Тариф до скидки: '+money(o.r.rounded)+(o.disc?' · Индивидуальная скидка: '+money(o.disc):"")+(o.disc&&o.reason?'\nОснование: '+esc(o.reason):"")+'</p><h2>Включённые услуги</h2><ul>'+o.scopeLines.map(s=>'<li>'+esc(s)+'</li>').join("")+'</ul>'+detail+'<h2>Консультации</h2><p>Включено консультационных часов: <b>'+o.consult+'</b> в месяц. Сверх этого объёма консультации оплачиваются отдельно по предварительному согласованию. Рабочие уточнения для оказания согласованных услуг не являются платными консультациями.</p><h2>Условия обслуживания</h2><p>'+esc(o.terms)+'</p><p>Предложение предварительное, не является договором. Окончательный объём и условия согласовываются сторонами.</p>';
 }
 function makePDF(o){
  const W=1240,H=1754,M=88,B=H-105,pages=[];let canvas,ctx,y;
@@ -124,7 +168,7 @@ function makePDF(o){
  paragraph("Предварительный расчёт стоимости бухгалтерского обслуживания",{size:25,color:muted,gap:20});
  o.profile.forEach(x=>row(x[0],x[1]));y+=18;
  ensure(153);ctx.fillStyle="#edf5ee";ctx.fillRect(M,y,W-2*M,142);ctx.font="25px Arial";ctx.fillStyle=green;ctx.fillText("Ежемесячная стоимость",M+24,y+39);ctx.font="bold 47px Arial";ctx.fillText(rub(o.final),M+24,y+106);y+=164;
- paragraph("Стандартный тариф: "+rub(o.r.rounded)+(o.disc?"   •   Индивидуальная скидка: "+rub(o.disc):""),{size:24});
+ paragraph("Тариф до скидки: "+rub(o.r.rounded)+(o.disc?"   •   Индивидуальная скидка: "+rub(o.disc):""),{size:24});
  if(o.disc&&o.reason)paragraph("Основание скидки: "+o.reason,{size:23,color:muted});
  heading("Включённые услуги");o.scopeLines.forEach(s=>paragraph("• "+s,{indent:6,size:24,gap:6}));
  if(o.detail){heading("Расшифровка стоимости");o.rows.forEach(v=>row(v.label+(v.qty!==""?"  ("+v.qty+")":""),rub(v.cost),true));y+=10;}
@@ -153,7 +197,7 @@ $("download").onclick=()=>{const o=getOffer();if(o){try{download(o,makePDF(o))}c
 $("share").onclick=async()=>{const o=getOffer();if(!o)return;try{const blob=makePDF(o),file=new File([blob],filename(o),{type:"application/pdf"});if(navigator.canShare&&navigator.canShare({files:[file]}))await navigator.share({files:[file],title:"Коммерческое предложение НВ.БУХ"});else download(o,blob);}catch(e){if(e.name!=="AbortError")alert("Не удалось поделиться. Нажмите «Скачать PDF».")}};
 $("print").onclick=()=>{const o=getOffer();if(o){renderPrint(o);window.print()}};
 $("scopeAuto").onclick=()=>{manualScope=false;refreshScope();recalc()};
-$("reset").onclick=()=>{if(!confirm("Очистить текущий расчёт?"))return;const brand=f("letterhead").value,remember=f("rememberBrand").checked;form.reset();f("letterhead").value=brand;f("rememberBrand").checked=remember;f("date").value=today();manualScope=false;choices();recalc();};
+$("reset").onclick=()=>{if(!confirm("Очистить текущий расчёт?"))return;const brand=f("letterhead").value,remember=f("rememberBrand").checked;form.reset();currentMode=null;modeValues={};modeScopes={};f("letterhead").value=brand;f("rememberBrand").checked=remember;f("date").value=today();manualScope=false;choices();recalc();};
 form.addEventListener("submit",e=>e.preventDefault());
 document.addEventListener("input",e=>{if(e.target.form!==form)return;if(e.target.name==="scope")manualScope=true;recalc()});
 document.addEventListener("change",e=>{if(e.target.form!==form)return;if(e.target.name==="business")choices();if(e.target.name==="scope")manualScope=true;recalc()});
