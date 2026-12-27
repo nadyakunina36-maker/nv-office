@@ -40,6 +40,11 @@ function calc(business,tax,vat,d={}){
  if(rounded>raw)legacyRows.push({serviceName:"Округление тарифа до 1 000 ₽",quantity:1,unitPrice:rounding});
  return {business,tax,vat,base,additional,operations,hours,coefficient,complexity,additionalLines,operationLines,surcharge,primary,raw,rounded,rounding,legacyRows,primaryCount:n("primaryCount")};
 }
+const sectors=[["construction","Строительство"],["manufacturing","Производство"],["food","Общественное питание"],["retail","Розничная торговля"],["wholesale","Оптовая торговля"],["services","Услуги"],["transport","Транспорт / перевозки"],["rent","Аренда / недвижимость"],["marketplace","Торговля через маркетплейсы"],["agent","Агентская / посредническая деятельность"],["sport","Спорт / физкультура"],["other","Прочая деятельность"]];
+function sectorFlags(primary,secondary){
+ const selected=[primary,secondary].filter(s=>sectors.some(([k])=>k===s));
+ return {complexBusiness:selected.some(s=>["construction","manufacturing","food"].includes(s)),severalDirections:selected.length>1,marketplaces:selected.includes("marketplace"),agentWork:selected.includes("agent")};
+}
 const modes={full:"Полное ведение учёта",review:"Клиент вводит первичку — проверка и консолидация",report:"Только формирование и сдача отчётности"};
 const limitedFields={
  review:[["reviewHours","Проверка учёта и сверка документов"],["consolidationHours","Консолидация данных / контроль регистров"],["closingHours","Закрытие периода и налоговые расчёты"],["reportHours","Формирование и сдача отчётности"],["payrollHours","Проверка / расчёт зарплатной отчётности"],["hrHours","Кадровое делопроизводство"],["otherHours","Дополнительные согласованные работы"]],
@@ -55,10 +60,11 @@ function calcLimited(mode,business,tax,vat,d={}){
  }
  const hours=lines.reduce((sum,r)=>sum+r.hours,0);
  if(!hours)return null;
- const raw=cents(hours*2500),rounded=Math.ceil(raw/1000)*1000;
- return {serviceMode:mode,business,tax:taxName(tax),vat,hours,base:0,additional:0,operations:0,coefficient:1,complexity:[],primary:0,primaryCount:0,raw,rounded,rounding:cents(rounded-raw),limitedLines:lines};
+ const complexity=d.applyComplexity?Object.entries(coefficients).filter(([k])=>d[k]).map(([key,factor])=>({key,label:labels[key],factor})):[];
+ const coefficient=complexity.reduce((n,x)=>n*x.factor,1),raw=cents(hours*2500*coefficient),rounded=Math.ceil(raw/1000)*1000,surcharge=cents(hours*2500*(coefficient-1));
+ return {serviceMode:mode,business,tax:taxName(tax),vat,hours,base:0,additional:0,operations:0,coefficient,complexity,surcharge,primary:0,primaryCount:0,raw,rounded,rounding:cents(rounded-raw),limitedLines:lines};
 }
-const api={baseHours,calcNumbers,calcFlags,coefficients,calc,taxName,modes,limitedFields,calcLimited};
+const api={baseHours,calcNumbers,calcFlags,coefficients,calc,taxName,modes,limitedFields,calcLimited,sectors,sectorFlags};
 if(typeof module!=="undefined"&&module.exports)module.exports=api;else root.NVTariffEngine=api;
 })(typeof globalThis!=="undefined"?globalThis:this);
 
