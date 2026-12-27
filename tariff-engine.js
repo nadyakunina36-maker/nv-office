@@ -40,7 +40,25 @@ function calc(business,tax,vat,d={}){
  if(rounded>raw)legacyRows.push({serviceName:"Округление тарифа до 1 000 ₽",quantity:1,unitPrice:rounding});
  return {business,tax,vat,base,additional,operations,hours,coefficient,complexity,additionalLines,operationLines,surcharge,primary,raw,rounded,rounding,legacyRows,primaryCount:n("primaryCount")};
 }
-const api={baseHours,calcNumbers,calcFlags,coefficients,calc,taxName};
+const modes={full:"Полное ведение учёта",review:"Клиент вводит первичку — проверка и консолидация",report:"Только формирование и сдача отчётности"};
+const limitedFields={
+ review:[["reviewHours","Проверка учёта и сверка документов"],["consolidationHours","Консолидация данных / контроль регистров"],["closingHours","Закрытие периода и налоговые расчёты"],["reportHours","Формирование и сдача отчётности"],["payrollHours","Проверка / расчёт зарплатной отчётности"],["hrHours","Кадровое делопроизводство"],["otherHours","Дополнительные согласованные работы"]],
+ report:[["reportHours","Формирование и сдача отчётности"],["payrollHours","Подготовка и сдача зарплатной отчётности"]]
+};
+function calcLimited(mode,business,tax,vat,d={}){
+ if(!Object.hasOwn(limitedFields,mode)||!business||!tax||!vat)return null;
+ const lines=[];
+ for(const [key,label] of limitedFields[mode]){
+   const hours=Number(d[key]??0);
+   if(!Number.isFinite(hours)||hours<0||hours>10000||Math.abs(hours*4-Math.round(hours*4))>1e-8)return null;
+   if(hours>0)lines.push({key,label:key==="otherHours"&&String(d.otherLabel||"").trim()?String(d.otherLabel).trim():label,qty:"1",hours,cost:cents(hours*2500)});
+ }
+ const hours=lines.reduce((sum,r)=>sum+r.hours,0);
+ if(!hours)return null;
+ const raw=cents(hours*2500),rounded=Math.ceil(raw/1000)*1000;
+ return {serviceMode:mode,business,tax:taxName(tax),vat,hours,base:0,additional:0,operations:0,coefficient:1,complexity:[],primary:0,primaryCount:0,raw,rounded,rounding:cents(rounded-raw),limitedLines:lines};
+}
+const api={baseHours,calcNumbers,calcFlags,coefficients,calc,taxName,modes,limitedFields,calcLimited};
 if(typeof module!=="undefined"&&module.exports)module.exports=api;else root.NVTariffEngine=api;
 })(typeof globalThis!=="undefined"?globalThis:this);
 
